@@ -1,70 +1,147 @@
-# CSC201-RISC201-ProcessorDesign
-# RISC201 Instruction Set Architecture (`isa.h`) Detailed Code Explanation
+# RISC201 Processor Design
 
-This part of the document explains the internal C++ structures, enumerations, and constants defined in `isa.h` used to model the RISC201 hardware architecture.
+RISC201 is an educational 32-bit processor simulator written in C++20. It implements a custom instruction set, a two-pass assembler, a disassembler, and a cycle-by-cycle debugger. The same assembly program can run on a 4-stage or 6-stage pipeline with either horizontal or vertical microprogrammed control.
 
-## 1. Processor Architecture Constants
-The `constexpr` values define the immutable hardware boundaries of the processor.
-* **Registers:** The processor contains 16 total registers (`TOTAL_REGISTERS`), all 32 bits wide (`BYTES_PER_WORD`). Register 14 is dedicated as the Stack Pointer (`STACK_POINTER_REG_INDEX`), and Register 15 holds the Return Address (`RETURN_ADDRESS_REG_INDEX`).
-* **Memory Constraints:** Memory is divided into two segments: 16 KB for instructions (`INSTRUCTION_MEMORY_SIZE`) and 64 KB for data and the stack (`DATA_MEMORY_SIZE`).
-* **Stack Boundaries:** The stack grows downward from `STACK_STARTING_ADDRESS` (0x10000) and is bounded by `STACK_LOWEST_LIMIT` (0x0C000), preventing it from exceeding 16 KB of usage.
-* **Helper Functions:** `getRegisterName` and `parseRegisterName` convert between human-readable register strings (e.g., "r7", "sp") and their integer indices.
+**CSC201 · Computer Architecture and Organisation · IIT Roorkee**
 
-## 2. Operation Codes (`OperationCode`)
-This `enum class` maps every supported assembly instruction to a unique 5-bit hardware opcode. It includes standard arithmetic (`ADD`, `SUB`, `MUL`, `DIV`, `MOD`), logic operations (`AND`, `OR`, `XOR`, `NOT`, `LSL`, `LSR`, `ASR`), memory access (`LD`, `ST`), control flow (`BEQ`, `BGT`, `B`, `CALL`, `RET`), and utility operations (`CMP`, `NOP`, `MOV`). 
+[Quick start](#quick-start) · [Architecture](#architecture) · [Debugger](#debugger) · [Benchmarks](#benchmarks) · [Tests](#tests)
 
-## 3. Instruction Layouts and Syntax
-Instructions are strictly 32 bits long, partitioned into structural categories to guide the hardware decoder.
-* **`InstructionLayout`:** Defines the two core 32-bit structures:
-  * `OPERATE`: Used for math, logic, and memory. Contains fields for an opcode, an immediate flag, a destination register, and source registers or constants.
-  * `BRANCH`: Used for control flow. Contains only an opcode and a massive 27-bit offset distance.
-* **`AssemblySyntax`:** Categorizes how the raw fields map to human-readable assembly. For example, `THREE_ARG_MATH` maps to instructions requiring a destination and two sources, while `STORE_MEMORY` indicates the destination field actually holds the data to be written.
-* **`ImmediateModifier`:** Dictates how 16-bit constants embedded in instructions are expanded into full 32-bit values for the ALU. They can be sign-extended (`SIGNED`), zero-extended (`UNSIGNED`), or shifted to the upper 16 bits (`UPPER`).
-* **`OperationDetails`:** A lookup table structure linking an instruction's string name (e.g., "add") to its hardware `OperationCode`, `InstructionLayout`, `AssemblySyntax`, and valid modifiers.
+## Quick start
 
-## 4. The Decoded Instruction (`DecodedInstruction`)
-This structure represents a single 32-bit instruction broken down into isolated variables for pipeline routing.
-* **Fields:** It stores the primary `operation`, up to two source registers (`sourceRegister1`, `sourceRegister2`), and one `destinationRegister`. 
-* **Constants:** If the instruction uses an embedded number instead of a second source register, `usesConstantNumber` is true, and the value is stored in `rawConstantValue` with its `constantModifier`.
-* **Branching:** If it is a jump instruction, the distance is stored in `branchJumpDistance`.
-* **Execution/Expansion Functions:** `calculateFinalConstantValue()` computes the final 32-bit number based on the modifier. Bit-level functions like `extendSignBit` convert smaller binary chunks into full 32-bit signed integers.
-* **Binary Translation:** The `convertToBinary` and `convertFromBinary` functions pack and unpack this struct into the final 32-bit unsigned integer (`uint32_t`) executed by the CPU.
+Use a C++20-capable `g++` and GNU Make. Run the following commands in Bash on Linux or Windows Subsystem for Linux (WSL).
 
-## 5. Processor Status Flags (`ProcessorFlags`)
-A struct representing the hidden architectural flags set exclusively by the `CMP` instruction.
-* `IsEqual`: Set to true if the compared inputs are identical. Read by `BEQ`.
-* `IsGreaterThan`: Set to true if the first input strictly exceeds the second using signed 32-bit comparison. Read by `BGT`.
-* `evaluateComparison`: A function that takes two 32-bit integers and computes the resulting flags.
-
-## 6. Pipeline Hazard Classification Helpers
-A suite of boolean functions (e.g., `isMemoryLoad`, `isConditionalBranch`, `modifiesDestinationRegister`) that accept an `OperationCode` or `DecodedInstruction`. These are strictly used by the CPU control unit to detect pipeline hazards (like trying to read a register before a previous instruction has finished writing to it) and coordinate clock cycles across the 4-stage and 6-stage architectures.
-
-# Stack safety and runtime faults
-
-The stack is full descending: it starts at `0x10000` (empty) and grows down towards `0xC000`, which gives 16 KB. `sp` is r14. `push` and `pop` are assembler macros that expand into `sub`/`st` and `ld`/`add` on `sp`.
-
-The simulator checks the stack while the program runs. When a check fails it throws a `SimException` with a fault type, the PC of the instruction that caused it, and the bad address. The CPU then halts until `reset`.
-
-| Fault | When it happens |
-|---|---|
-| `STACK_OVERFLOW` | `sp` is about to go below `0xC000` |
-| `STACK_UNDERFLOW` | `sp` is about to go above `0x10000` (more pops than pushes) |
-| `MISALIGNED` | `sp`, or any word load/store address, is not a multiple of 4 |
-| `STACK_CORRUPTION` | a store lands in the stack segment but below `sp` (the free part of the stack) |
-| `OUT_OF_BOUNDS` | a load/store goes outside the 64 KB data memory |
-| `INVALID_OPCODE` | the decoder meets an opcode that doesn't exist |
-
-The new `sp` value is checked before it is written back, so a faulting instruction never leaves `sp` pointing at an illegal address.
-
-Example from the CLI:
-
-```
-(sim) > step 40
-*** HARDWARE FAULT: STACK_OVERFLOW ***
-  reason  : stack grew past its 16 KB limit (floor is 0x0000c000)
-  at PC   : 0x0000000c
-  address : 0x0000bffc
-CPU halted. Type 'reset' to start over.
+```bash
+git clone https://github.com/Avinava-Chowdhury/RISC201-ProcessorDesign.git
+cd RISC201-ProcessorDesign
+make
+mkdir -p build
+./asm_tool benchmarks/bench_sum.s build/bench_sum.hex --hex --sym build/bench_sum.sym
+./disassembler.exe build/bench_sum.hex build/bench_sum.dis.s --hex --addr
+./sim
 ```
 
-Run the stack tests with `make test`. The programs are in `tests/stack/`.
+At the debugger prompt, enter the following commands.
+
+```text
+load build/bench_sum.hex
+continue
+regs
+stats
+quit
+```
+
+The program adds the integers from 1 through 100. Register `r2` should contain `0x000013BA` (5050), and `stats` should report `HALTED (clean)`.
+
+The assembler writes raw binary by default. Use `--hex` to produce the text format the simulator loads. The optional `--sym` file enables label breakpoints when it shares the name and directory of the `.hex` file. The disassembler reads raw binary by default and accepts `--hex` for text input. Use `--addr` to include addresses and machine words in the listing.
+
+<details>
+<summary>Build and run in native Windows PowerShell</summary>
+
+From the repository root, run these commands with a MinGW-w64 `g++` that supports C++20.
+
+```powershell
+$flags = @('-O2', '-std=c++20', '-Iisa', '-Ialu', '-Iassembler', '-Isimulator', '-Idebugger', '-Idisassembler')
+g++ @flags simulator/main.cpp simulator/cpu.cpp simulator/branch_predictor.cpp simulator/horizontal_microcode.cpp simulator/vertical_microcode.cpp alu/ALU.cpp isa/ISA.cpp -o sim.exe
+g++ @flags assembler/main.cpp assembler/assembler.cpp assembler/pass1.cpp assembler/pass2.cpp assembler/tokenizer.cpp isa/ISA.cpp -o asm_tool.exe
+g++ @flags disassembler/main.cpp disassembler/disassembler.cpp isa/ISA.cpp -o disassembler.exe
+New-Item -ItemType Directory -Force build | Out-Null
+.\asm_tool.exe benchmarks/bench_sum.s build/bench_sum.hex --hex --sym build/bench_sum.sym
+.\disassembler.exe build/bench_sum.hex build/bench_sum.dis.s --hex --addr
+.\sim.exe
+```
+
+Enter the same debugger commands shown above. Use Bash or WSL for the automated shell-based tests.
+
+</details>
+
+## Architecture
+
+| Component | Implementation |
+| --- | --- |
+| Instruction set | Fixed 32-bit words with 33 mnemonics and 30 assigned primary opcodes. `fadd`, `fsub`, `fmul`, and `fdiv` share one opcode and select the operation using a 2-bit function field. |
+| Registers and memory | Sixteen 32-bit registers, including `sp` (`r14`) and `ra` (`r15`). The simulator models 16 KiB of instruction memory and 64 KiB of data memory. `cmp` sets the `E` and `GT` flags used by `beq` and `bgt`. |
+| Arithmetic | Integer arithmetic, logic, shifts, and rotates, plus a software IEEE 754 binary32 FPU. Selectable algorithms include carry-lookahead and ripple-carry addition, radix-4 Booth and iterative multiplication, and restoring and non-restoring integer division. |
+| Pipelines | The 4-stage pipeline uses `IF → ID → EX → MEM/WB`. The 6-stage pipeline uses `IF → ID → RR → EX → MEM → WB`, with a dedicated register-read stage. Both model operand forwarding, load-use stalls, and control-flow flushes. |
+| Control units | Horizontal microcode represents control signals directly. Vertical microcode packs control fields into 16-bit words and decodes them before use. Both control units support both pipeline depths. |
+| Branch prediction | An optional PC-indexed table of 256 two-bit saturating counters predicts `beq` and `bgt`. The predictor starts disabled, with sequential fetch as the baseline. |
+| Stack and faults | The 16 KiB stack grows downward from `0x10000` to `0xC000`. Runtime checks catch stack overflow and underflow, writes into the free stack region, unaligned or out-of-bounds word accesses, invalid instructions, and integer division by zero. |
+
+The assembler resolves labels, supports `.word`, and expands `push`, `pop`, and `li` into machine instructions. End standalone programs with `halt` for a clean stop. The bundled [`demo.s`](demo.s) illustrates a loop and subroutine call and ends with `nop`. Add `halt` after the final `nop` in a working copy if you want to run that demo to completion.
+
+## Debugger
+
+| Task | Commands |
+| --- | --- |
+| Select a pipeline and control unit | `mode 4`, `mode 6`, `cu h`, `cu v` |
+| Execute or pause | `step 1` retires one instruction, `tick 1` advances one cycle, and `continue` runs until a stop condition. |
+| Inspect architectural state | `regs`, `mem 0x0 4`, `stack`, `disasm 0x0` |
+| Set breakpoints and watchpoints | `break loop`, `break list`, `watch 0x0` |
+| Inspect hazards and timing | `pipe`, `stats`, `diagram 12 16`, `timeline csv build/timeline.csv` |
+| Inspect microcode | `ucontrol compare`, `ucontrol vertical`, `utrace on`, `micro` |
+| Inspect the branch predictor | `bp on`, `bp off`, `bp stats`, `bp table` |
+| Compare ALU implementations | `alu list`, `alu compare mul 12345 7 1000` |
+
+The debugger starts in 4-stage horizontal mode. Changing the pipeline, control unit, or predictor resets execution, so set those options before running the program. For example, enter the following in a fresh debugger to stop at `loop` in 6-stage vertical mode. This uses the `.sym` file generated in the quick start.
+
+```text
+mode 6
+cu v
+load build/bench_sum.hex
+break loop
+continue
+pipe
+```
+
+## Benchmarks
+
+Run these commands from the repository root after the quick start. The first comparison checks that both pipelines reach the same final architectural state. The second repeats that check with prediction off and on for both pipelines.
+
+```bash
+./asm_tool benchmarks/bench_branchy.s build/bench_branchy.hex --hex
+./sim --compare build/bench_branchy.hex --csv build/pipeline-comparison.csv
+./sim --compare-bp build/bench_branchy.hex --repeats 7 --csv build/branch-comparison.csv
+```
+
+With the default horizontal control unit and ALU settings, [`bench_branchy.s`](benchmarks/bench_branchy.s) finished with `r2 = 20` in all four configurations. Each run retired 423 instructions.
+
+| Pipeline | Prediction off | 2-bit prediction | Cycle reduction |
+| --- | ---: | ---: | ---: |
+| 4-stage | 545 cycles | 489 cycles | 10.28% |
+| 6-stage | 666 cycles | 554 cycles | 16.82% |
+
+Use [`bench_loaduse.s`](benchmarks/bench_loaduse.s) to see load-use stalls, [`bench_rawchain.s`](benchmarks/bench_rawchain.s) to examine forwarding, and [`bench_float.s`](benchmarks/bench_float.s) to exercise floating-point operations. Simulated cycles describe the CPU model. Host runtime measures how long the C++ simulator took to execute.
+
+## Tests
+
+From the repository root, run the regression suites in Bash or WSL.
+
+```bash
+make test
+make test-branch
+bash tests/benchmark_tests.sh
+```
+
+| Command | Coverage |
+| --- | --- |
+| `make test` | Stack and runtime faults, vertical microcode, assembler/disassembler round trips, and floating-point results |
+| `make test-branch` | Saturating-counter transitions, branch recovery, and architectural-state agreement |
+| `bash tests/benchmark_tests.sh` | Expected benchmark outputs and pipeline timeline consistency across both pipeline depths |
+
+## Repository layout
+
+| Path | Contains |
+| --- | --- |
+| [`isa/`](isa/) | Instruction definitions, encoding, and decoding |
+| [`alu/`](alu/) | Integer ALU, software FPU, and algorithm selection |
+| [`assembler/`](assembler/) and [`disassembler/`](disassembler/) | Assembly-to-machine-code translation and machine-code listings |
+| [`simulator/`](simulator/) | CPU datapath, pipeline logic, microcode stores, and branch predictor |
+| [`debugger/`](debugger/) | Debugger display, timelines, and comparison reports |
+| [`benchmarks/`](benchmarks/) and [`tests/`](tests/) | Sample workloads and regression suites |
+
+## Team and license
+
+**Group 25CS1-G24** · Avinava Chowdhury, Khushi Agarwal, Swdha Gupta, Saanvi Chopra, and Seema Aslam Syed.
+
+Developed under the supervision of **Professor Sudip Roy**, Department of Computer Science and Engineering, IIT Roorkee.
+
+Released under the [MIT License](LICENSE).
